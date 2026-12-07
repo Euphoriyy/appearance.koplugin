@@ -369,7 +369,9 @@ function Document:drawPage(target, x, y, rect, ...)
     local is_cbb_enabled = G_reader_settings:nilOrFalse("dev_no_c_blitter")
     if not (Device:isAndroid() and is_cbb_enabled) and (sw_invert or has_dual_pages()) then
         recolorLinks(target, x, y, rect.w, rect.h, get_book_linkcolor())
-        recolorLightPixels(target, x, y, rect.w, rect.h, bg_cached.bgcolor)
+        if not (not Screen.night_mode and bg_cached.bgcolor == Blitbuffer.COLOR_WHITE) then
+            recolorLightPixels(target, x, y, rect.w, rect.h, bg_cached.bgcolor)
+        end
         recolorDarkPixels(target, x, y, rect.w, rect.h, get_book_fgcolor())
     else
         -- Recolor links before multiply
@@ -415,7 +417,9 @@ function Document:drawPageInverted(target, x, y, rect, pageno, ...)
         -- Manually recolor in Android (when using the C blitter) instead of using RGB multiplication
         if Device:isAndroid() and is_cbb_enabled then
             recolorLinks(target, x, y, rect.w, rect.h, linkcolor)
-            recolorLightPixels(target, x, y, rect.w, rect.h, bgcolor)
+            if bgcolor ~= Blitbuffer.COLOR_WHITE then
+                recolorLightPixels(target, x, y, rect.w, rect.h, bgcolor)
+            end
             recolorDarkPixels(target, x, y, rect.w, rect.h, fgcolor)
         else
             -- Link color can be nil which can't be inverted
@@ -462,7 +466,9 @@ function KoptInterface:drawContextPage(doc, target, x, y, rect, pageno, zoom, ro
                 nightmode_invert)
             if Device:isAndroid() and is_cbb_enabled then
                 recolorLinks(target, x, y, rect.w, rect.h, linkcolor)
-                recolorLightPixels(target, x, y, rect.w, rect.h, bgcolor)
+                if bgcolor ~= Blitbuffer.COLOR_WHITE then
+                    recolorLightPixels(target, x, y, rect.w, rect.h, bgcolor)
+                end
                 recolorDarkPixels(target, x, y, rect.w, rect.h, fgcolor)
             else
                 -- Link color can be nil which can't be inverted
@@ -479,7 +485,9 @@ function KoptInterface:drawContextPage(doc, target, x, y, rect, pageno, zoom, ro
         local sw_invert = Screen.night_mode and not Device:canHWInvert()
         if not (Device:isAndroid() and is_cbb_enabled) and (sw_invert or has_dual_pages()) then
             recolorLinks(target, x, y, rect.w, rect.h, linkcolor)
-            recolorLightPixels(target, x, y, rect.w, rect.h, bgcolor)
+            if not (not Screen.night_mode and bg_cached.bgcolor == Blitbuffer.COLOR_WHITE) then
+                recolorLightPixels(target, x, y, rect.w, rect.h, bgcolor)
+            end
             recolorDarkPixels(target, x, y, rect.w, rect.h, get_book_fgcolor())
         else
             recolorLinks(target, x, y, rect.w, rect.h, linkcolor)
