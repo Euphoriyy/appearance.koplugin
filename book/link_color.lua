@@ -1,114 +1,36 @@
-local Blitbuffer = require("ffi/blitbuffer")
-local ColorWheelWidget = require("widgets/colorwheelwidget")
+local ColorSetting = require("lib/color_setting")
 local Dispatcher = require("dispatcher")
 local FileManager = require("apps/filemanager/filemanager")
 local FootnoteWidget = require("ui/widget/footnotewidget")
 local ReaderStyleTweak = require("apps/reader/modules/readerstyletweak")
 local ReaderUI = require("apps/reader/readerui")
-local Screen = require("device").screen
 local Setting = require("lib/setting")
-local UIManager = require("ui/uimanager")
-local _ = require("gettext")
 local common = require("lib/common")
 local nf_icons = require("lib/nf_icons")
 local util = require("util")
 
-local HexLinkColor = Setting("book_link_color_hex", nil)
-local InvertLinkColor = Setting("book_link_color_inverted", true)
-local AltNightLinkColor = Setting("book_link_color_alt_night", false)
-local NightHexLinkColor = Setting("book_link_color_night_hex", nil)
 local FixedLinkColor = Setting("book_link_color_fixed", true)
 
 -- Cache
-local link_cached = {
-    alt_night_color = AltNightLinkColor.get(),
-    invert_in_night_mode = InvertLinkColor.get(),
-    set_fixed_color = FixedLinkColor.get(),
-    hex = HexLinkColor.get(),
-    night_hex = NightHexLinkColor.get(),
-    computed_hex = nil,
-    linkcolor = nil,
-}
-
--- Recompute and cache the final link color based on current settings
--- Applies night mode inversion if enabled
-local function recomputeLinkColor(is_doc_css, doc)
-    -- Fallback to default link color in night mode when the alternate night mode color is unset
-    local night_hex = link_cached.night_hex or "#FFFF11"
-    local hex = (Screen.night_mode and link_cached.alt_night_color) and night_hex or link_cached.hex
-    if not hex then -- Hex can be nil if using the default link colors
-        link_cached.computed_hex = nil
-        return
-    end
-
-    if Screen.night_mode then
-        if link_cached.alt_night_color or not link_cached.invert_in_night_mode then
-            hex = common.invertColor(hex)
-        end
-        -- Invert hex again if the reflowable document is inverting it
-        if is_doc_css and common.isColorInversionActive(doc) and not common.isGrayscale(hex) then
-            hex = common.invertColor(hex)
-        end
-    end
-
-    link_cached.computed_hex = hex
-    link_cached.linkcolor = Blitbuffer.colorFromString(hex)
-end
-
--- Compute and cache the initial link color based on current settings
-recomputeLinkColor()
+local link_cached = ColorSetting:new({
+    prefix = "book_link",
+    default_hex = nil,
+    default_night_hex = nil,
+    fallback_night_hex = "#FFFF11",
+    color_field = "linkcolor",
+    doc_css_inversion = true,
+    extra_cache = {
+        set_fixed_color = FixedLinkColor.get(),
+    },
+})
 
 local function getLinkColor()
-    if Screen.night_mode and link_cached.alt_night_color then
-        return NightHexLinkColor.get()
-    else
-        return HexLinkColor.get()
-    end
-end
-
-local function setLinkColor(hex)
-    if Screen.night_mode and link_cached.alt_night_color then
-        NightHexLinkColor.set(hex)
-        link_cached.night_hex = hex
-    else
-        HexLinkColor.set(hex)
-        link_cached.hex = hex
-    end
-
-    recomputeLinkColor()
+    return link_cached:get_hex()
 end
 
 -- Menus
 local _ = require("gettext")
 local T = require("ffi/util").template
-
-local function pick_color_callback()
-    return function(touchmenu_instance)
-        local h, s, v = common.hexToHSV(getLinkColor() or "#0000EE")
-        local wheel
-        local should_invert_wheel = AltNightLinkColor.get() or not InvertLinkColor.get()
-        wheel = ColorWheelWidget:new({
-            title_text = "Pick link color",
-            hue = h,
-            saturation = s,
-            value = v,
-            invert_in_night_mode = should_invert_wheel,
-            callback = function(hex)
-                setLinkColor(hex)
-                common.refreshPage()
-
-                if touchmenu_instance then
-                    touchmenu_instance:updateItems()
-                end
-                UIManager:setDirty(nil, "ui")
-            end,
-            cancel_callback = function()
-                UIManager:setDirty(nil, "ui")
-            end,
-        })
-        UIManager:show(wheel)
-    end
-end
 
 local function link_color_menu()
     return {
@@ -121,14 +43,18 @@ local function link_color_menu()
                     return T(_("Link color: %1"), getLinkColor() or "default")
                 end,
                 keep_menu_open = true,
-                callback = pick_color_callback(),
+                callback = link_cached:make_picker_callback({
+                    title = _("Pick link color"),
+                    fallback = "#0000EE",
+                    on_change = common.refreshPage,
+                }),
             },
             {
                 text = _("Reset color"),
                 enabled_func = function() return getLinkColor() ~= nil end,
                 keep_menu_open = true,
                 callback = function(touchmenu_instance)
-                    setLinkColor(nil)
+                    link_cached:set_hex(nil)
                     common.refreshPage()
                     if touchmenu_instance then
                         touchmenu_instance:updateItems()
@@ -138,29 +64,17 @@ local function link_color_menu()
             },
             {
                 text = _("Alternative night mode color"),
-                checked_func = AltNightLinkColor.get,
+                checked_func = link_cached.alt_night_setting.get,
                 callback = function()
-                    AltNightLinkColor.toggle()
-                    link_cached.alt_night_color = AltNightLinkColor.get()
-
-                    if Screen.night_mode then
-                        recomputeLinkColor()
-                        common.refreshPage()
-                    end
+                    link_cached:toggle_alt_night(common.refreshPage)
                 end,
             },
             {
                 text = _("Invert color in night mode"),
-                enabled_func = function() return not AltNightLinkColor.get() end,
-                checked_func = InvertLinkColor.get,
+                enabled_func = function() return not link_cached.alt_night_setting.get() end,
+                checked_func = link_cached.invert_setting.get,
                 callback = function()
-                    InvertLinkColor.toggle()
-                    link_cached.invert_in_night_mode = InvertLinkColor.get()
-                    recomputeLinkColor()
-
-                    if Screen.night_mode then
-                        common.refreshPage()
-                    end
+                    link_cached:toggle_invert_in_night(common.refreshPage)
                 end,
                 separator = true,
             },
@@ -182,7 +96,7 @@ local original_ReaderStyleTweak_getCssText = ReaderStyleTweak.getCssText
 function ReaderStyleTweak:getCssText()
     local original_css = original_ReaderStyleTweak_getCssText(self) or ""
 
-    recomputeLinkColor(true, self.ui.document)
+    link_cached:recompute(true, self.ui.document)
 
     if link_cached.computed_hex then
         local link_css = [[
@@ -203,7 +117,7 @@ function FootnoteWidget:init()
     local htmlwidget = self.htmlwidget
     local original_css = htmlwidget.css
 
-    recomputeLinkColor()
+    link_cached:recompute()
 
     if link_cached.computed_hex then
         local link_css = [[
@@ -217,49 +131,7 @@ function FootnoteWidget:init()
     end
 end
 
--- Recompute colors upon event call
-local original_FileManager_onRecomputeAllColors = FileManager.onRecomputeAllColors
-function FileManager:onRecomputeAllColors()
-    if original_FileManager_onRecomputeAllColors then
-        original_FileManager_onRecomputeAllColors(self)
-    end
-
-    recomputeLinkColor()
-end
-
-local original_ReaderUI_onRecomputeAllColors = ReaderUI.onRecomputeAllColors
-function ReaderUI:onRecomputeAllColors()
-    if original_ReaderUI_onRecomputeAllColors then
-        original_ReaderUI_onRecomputeAllColors(self)
-    end
-
-    recomputeLinkColor()
-end
-
--- Event handlers for when a theme is applied
-local original_FileManager_onApplyTheme = FileManager.onApplyTheme
-function FileManager:onApplyTheme()
-    if original_FileManager_onApplyTheme then
-        original_FileManager_onApplyTheme(self)
-    end
-
-    link_cached.hex = HexLinkColor.get()
-    link_cached.night_hex = NightHexLinkColor.get()
-    link_cached.alt_night_color = AltNightLinkColor.get()
-    recomputeLinkColor()
-end
-
-local original_ReaderUI_onApplyTheme = ReaderUI.onApplyTheme
-function ReaderUI:onApplyTheme()
-    if original_ReaderUI_onApplyTheme then
-        original_ReaderUI_onApplyTheme(self)
-    end
-
-    link_cached.hex = HexLinkColor.get()
-    link_cached.night_hex = NightHexLinkColor.get()
-    link_cached.alt_night_color = AltNightLinkColor.get()
-    recomputeLinkColor()
-end
+link_cached:install_hooks()
 
 -- Register toggling/setting application of link color to fixed document pages as dispatcher actions
 local function ToggleBookLinkColorFixed()

@@ -1,10 +1,10 @@
 local BD                      = require("ui/bidi")
 local Blitbuffer              = require("ffi/blitbuffer")
+local ColorSetting            = require("lib/color_setting")
 local Button                  = require("ui/widget/button")
 local ButtonProgressWidget    = require("ui/widget/buttonprogresswidget")
 local ButtonTable             = require("ui/widget/buttontable")
 local Cache                   = require("cache")
-local ColorWheelWidget        = require("widgets/colorwheelwidget")
 local Device                  = require("device")
 local DictQuickLookup         = require("ui/widget/dictquicklookup")
 local Event                   = require("ui/event")
@@ -39,10 +39,6 @@ local userpatch               = require("userpatch")
 local util                    = require("util")
 
 -- Settings
-local HexBackgroundColor      = Setting("ui_background_color_hex", "#FFFFFF")           -- RGB hex for UI background color (default: #FFFFFF)
-local InvertBackgroundColor   = Setting("ui_background_color_inverted", true)           -- Whether the UI background color should be inverted in night mode (default: true)
-local AltNightBackgroundColor = Setting("ui_background_color_alt_night", false)         -- Whether the UI background color should be changed to an alternative color in night mode (default: false)
-local NightHexBackgroundColor = Setting("ui_background_color_night_hex", "#000000")     -- RGB hex for the alternative UI background color in night mode (default: #000000)
 local InvertIconsDay          = Setting("ui_background_color_invert_icons_day", false)  -- Whether icons should be inverted in day mode
 local InvertIconsNight        = Setting("ui_background_color_invert_icons_night", true) -- Whether icons should be inverted when an alternative night mode color is set
 local TextBoxBackgroundColor  = Setting("ui_background_color_textbox", true)            -- Whether the background color of TextBoxWidgets should be changed (default: true)
@@ -118,54 +114,32 @@ end
 --------------------------------------------
 
 -- Cache
-local bg_cached = {
-    alt_night_color = AltNightBackgroundColor.get(),
-    invert_in_night_mode = InvertBackgroundColor.get(),
-    invert_icons_in_day_mode = InvertIconsDay.get(),
-    invert_icons_in_night_mode = InvertIconsNight.get(),
-    set_textbox_color = TextBoxBackgroundColor.get(),
-    use_book_bgcolor = BookBackgroundColor.get(),
-    set_footer_color = FooterBackgroundColor.get(),
-    set_sides_color = SidesBackgroundColor.get(),
-    set_gap_color = GapBackgroundColor.get(),
-    set_outline_color = OutlineColor.get(),
-    set_border_color = BorderColor.get(),
-    accurate_refreshes = AccurateRefreshes.get(),
-    hex = HexBackgroundColor.get(),
-    night_hex = NightHexBackgroundColor.get(),
-    last_hex = nil,
-    bgcolor = nil,
-}
-
--- Calculate the current hex value based on night mode and current settings
-local function calculateHex()
-    local hex = (Screen.night_mode and bg_cached.alt_night_color) and bg_cached.night_hex or bg_cached.hex
-    if Screen.night_mode then
-        if bg_cached.alt_night_color or not bg_cached.invert_in_night_mode then
-            hex = common.invertColor(hex)
-        end
-    end
-    return hex
-end
-
--- Recompute and cache the final colors based on current settings
--- Applies night mode inversion if enabled, and updates bg_cached.bgcolor only if it has changed
-local function recomputeColors()
-    local hex = calculateHex()
-    if hex ~= bg_cached.last_hex then
-        bg_cached.bgcolor = Blitbuffer.colorFromString(hex)
-        bg_cached.last_hex = hex
-    end
-
-    bg_cached.fgcolor = Blitbuffer.ColorRGB32(
-        bg_cached.bgcolor:getR() * 0.6,
-        bg_cached.bgcolor:getG() * 0.6,
-        bg_cached.bgcolor:getB() * 0.6
-    )
-end
-
--- Compute and cache the initial bgcolor/fgcolor based on current settings
-recomputeColors()
+local bg_cached = ColorSetting:new({
+    prefix = "ui_background",
+    default_hex = "#FFFFFF",
+    default_night_hex = "#000000",
+    color_field = "bgcolor",
+    uppercase = true,
+    extra_cache = {
+        invert_icons_in_day_mode = InvertIconsDay.get(),
+        invert_icons_in_night_mode = InvertIconsNight.get(),
+        set_textbox_color = TextBoxBackgroundColor.get(),
+        use_book_bgcolor = BookBackgroundColor.get(),
+        set_footer_color = FooterBackgroundColor.get(),
+        set_sides_color = SidesBackgroundColor.get(),
+        set_gap_color = GapBackgroundColor.get(),
+        set_outline_color = OutlineColor.get(),
+        set_border_color = BorderColor.get(),
+        accurate_refreshes = AccurateRefreshes.get(),
+    },
+    on_recompute = function(self)
+        self.fgcolor = Blitbuffer.ColorRGB32(
+            self.bgcolor:getR() * 0.6,
+            self.bgcolor:getG() * 0.6,
+            self.bgcolor:getB() * 0.6
+        )
+    end,
+})
 
 local function reloadIcons()
     ImageCache:clear()
@@ -188,25 +162,11 @@ local function icons_are_tinted()
 end
 
 local function getBackgroundColor()
-    if Screen.night_mode and bg_cached.alt_night_color then
-        return NightHexBackgroundColor.get()
-    else
-        return HexBackgroundColor.get()
-    end
+    return bg_cached:get_hex()
 end
 
 local function setBackgroundColor(hex)
-    hex = string.upper(hex)
-
-    if Screen.night_mode and bg_cached.alt_night_color then
-        NightHexBackgroundColor.set(hex)
-        bg_cached.night_hex = hex
-    else
-        HexBackgroundColor.set(hex)
-        bg_cached.hex = hex
-    end
-
-    recomputeColors()
+    bg_cached:set_hex(hex)
     if not TransparentIcons.get() then
         reloadIcons()
     end
@@ -223,34 +183,6 @@ end
 local _ = require("gettext")
 local T = require("ffi/util").template
 
-local function pick_color_callback()
-    return function(touchmenu_instance)
-        local h, s, v = common.hexToHSV(getBackgroundColor())
-        local wheel
-        local should_invert_wheel = AltNightBackgroundColor.get() or not InvertBackgroundColor.get()
-        wheel = ColorWheelWidget:new({
-            title_text = "Pick background color",
-            hue = h,
-            saturation = s,
-            value = v,
-            invert_in_night_mode = should_invert_wheel,
-            callback = function(hex)
-                setBackgroundColor(hex)
-                refresh()
-
-                if touchmenu_instance then
-                    touchmenu_instance:updateItems()
-                end
-                UIManager:setDirty(nil, "ui")
-            end,
-            cancel_callback = function()
-                UIManager:setDirty(nil, "ui")
-            end,
-        })
-        UIManager:show(wheel)
-    end
-end
-
 local function background_color_menu()
     local menu = {
         text_func = function()
@@ -262,7 +194,11 @@ local function background_color_menu()
                     return T(_("Background color: %1"), getBackgroundColor())
                 end,
                 keep_menu_open = true,
-                callback = pick_color_callback(),
+                callback = bg_cached:make_picker_callback({
+                    title = _("Pick background color"),
+                    set = setBackgroundColor,
+                    on_change = refresh,
+                }),
             },
             {
                 text = _("Invert icons in day mode"),
@@ -282,24 +218,18 @@ local function background_color_menu()
             },
             {
                 text = _("Alternative night mode color"),
-                checked_func = AltNightBackgroundColor.get,
+                checked_func = bg_cached.alt_night_setting.get,
                 callback = function()
-                    AltNightBackgroundColor.toggle()
-                    bg_cached.alt_night_color = AltNightBackgroundColor.get()
-
-                    if Screen.night_mode then
-                        recomputeColors()
-
+                    bg_cached:toggle_alt_night(function()
                         reloadIcons()
-
                         refresh()
-                    end
+                    end)
                 end,
             },
             {
                 text = _("Invert icons in night mode"),
                 enabled_func = function()
-                    return AltNightBackgroundColor.get() and not icons_are_tinted()
+                    return bg_cached.alt_night_setting.get() and not icons_are_tinted()
                 end,
                 checked_func = InvertIconsNight.get,
                 callback = function()
@@ -315,18 +245,13 @@ local function background_color_menu()
             },
             {
                 text = _("Invert color in night mode"),
-                enabled_func = function() return not AltNightBackgroundColor.get() end,
-                checked_func = InvertBackgroundColor.get,
+                enabled_func = function() return not bg_cached.alt_night_setting.get() end,
+                checked_func = bg_cached.invert_setting.get,
                 callback = function()
-                    InvertBackgroundColor.toggle()
-                    bg_cached.invert_in_night_mode = InvertBackgroundColor.get()
-                    recomputeColors()
-
-                    if Screen.night_mode then
+                    bg_cached:toggle_invert_in_night(function()
                         reloadIcons()
-
                         refresh()
-                    end
+                    end)
                 end,
                 separator = true,
             },
@@ -893,24 +818,13 @@ function IconWidget:onSetNightMode(night_mode)
     end
 end
 
--- Recompute colors upon event call
-local original_FileManager_onRecomputeAllColors = FileManager.onRecomputeAllColors
-function FileManager:onRecomputeAllColors()
-    if original_FileManager_onRecomputeAllColors then
-        original_FileManager_onRecomputeAllColors(self)
-    end
-
-    recomputeColors()
-end
-
-local original_ReaderUI_onRecomputeAllColors = ReaderUI.onRecomputeAllColors
-function ReaderUI:onRecomputeAllColors()
-    if original_ReaderUI_onRecomputeAllColors then
-        original_ReaderUI_onRecomputeAllColors(self)
-    end
-
-    recomputeColors()
-end
+bg_cached:install_hooks({
+    on_apply = function()
+        bg_cached.invert_icons_in_day_mode = InvertIconsDay.get()
+        bg_cached.invert_icons_in_night_mode = InvertIconsNight.get()
+        reloadIcons()
+    end,
+})
 
 -- Hook into night mode state changes and update cache
 local original_UIManager_ToggleNightMode = UIManager.ToggleNightMode
@@ -1060,7 +974,7 @@ function DictQuickLookup:getHtmlDictionaryCss()
 
     local custom_css = [[
         body {
-            background-color: ]] .. calculateHex() .. [[;
+            background-color: ]] .. bg_cached:calculate_hex() .. [[;
         }
     ]]
 
@@ -1337,37 +1251,6 @@ function ReaderView:drawPageGap(bb, x, y)
     bb:paintRectRGB32(x, y, self.dimen.w, self.page_gap.height, page_gap_color)
 end
 
--- Event handlers for when a theme is applied
-local original_FileManager_onApplyTheme = FileManager.onApplyTheme
-function FileManager:onApplyTheme()
-    if original_FileManager_onApplyTheme then
-        original_FileManager_onApplyTheme(self)
-    end
-
-    bg_cached.hex = HexBackgroundColor.get()
-    bg_cached.night_hex = NightHexBackgroundColor.get()
-    bg_cached.alt_night_color = AltNightBackgroundColor.get()
-    bg_cached.invert_icons_in_day_mode = InvertIconsDay.get()
-    bg_cached.invert_icons_in_night_mode = InvertIconsNight.get()
-    recomputeColors() -- Recompute again anyways so icons match
-    reloadIcons()
-end
-
-local original_ReaderUI_onApplyTheme = ReaderUI.onApplyTheme
-function ReaderUI:onApplyTheme()
-    if original_ReaderUI_onApplyTheme then
-        original_ReaderUI_onApplyTheme(self)
-    end
-
-    bg_cached.hex = HexBackgroundColor.get()
-    bg_cached.night_hex = NightHexBackgroundColor.get()
-    bg_cached.alt_night_color = AltNightBackgroundColor.get()
-    bg_cached.invert_icons_in_day_mode = InvertIconsDay.get()
-    bg_cached.invert_icons_in_night_mode = InvertIconsNight.get()
-    recomputeColors() -- Recompute again anyways so icons match
-    reloadIcons()
-end
-
 local function needsFileManagerRefresh(night_mode)
     if night_mode then
         return bg_cached.set_textbox_color and
@@ -1380,7 +1263,7 @@ end
 return {
     menu = background_color_menu,
     bgcolor = function() return bg_cached.bgcolor end,
-    bg_hex = function() return calculateHex() end,
+    bg_hex = function() return bg_cached:calculate_hex() end,
     reloadIcons = reloadIcons,
     needsFileManagerRefresh =
         needsFileManagerRefresh

@@ -1,25 +1,18 @@
 local Blitbuffer = require("ffi/blitbuffer")
-local ColorWheelWidget = require("widgets/colorwheelwidget")
+local ColorSetting = require("lib/color_setting")
 local DictQuickLookup = require("ui/widget/dictquicklookup")
-local FileManager = require("apps/filemanager/filemanager")
-local ReaderUI = require("apps/reader/readerui")
 local RenderText = require("ui/rendertext")
 local Screen = require("device").screen
 local Setting = require("lib/setting")
 local TextBoxWidget = require("ui/widget/textboxwidget")
 local TextWidget = require("ui/widget/textwidget")
 local ToggleSwitch = require("ui/widget/toggleswitch")
-local UIManager = require("ui/uimanager")
 local bit = require("bit")
 local common = require("lib/common")
 local logger = require("logger")
 local nf_icons = require("lib/nf_icons")
 
 -- Settings
-local HexFontColor = Setting("ui_font_color_hex", "#000000")               -- RGB hex for UI font color (default: #000000)
-local InvertFontColor = Setting("ui_font_color_inverted", true)            -- Whether the UI font color should be inverted in night mode (default: true)
-local AltNightFontColor = Setting("ui_font_color_alt_night", false)        -- Whether the UI font color should be changed to an alternative color in night mode (default: false)
-local NightHexFontColor = Setting("ui_font_color_night_hex", "#FFFFFF")    -- RGB hex for the alternative UI font color in night mode (default: #FFFFFF)
 local TextBoxFontColor = Setting("ui_font_color_textbox", true)            -- Whether the font color of TextBoxWidgets should be changed (default: true)
 local DictionaryFontColor = Setting("ui_font_color_dict", true)            -- Whether the font color of the dictionary should be changed (default: true)
 local ReaderOnlyFontColor = Setting("ui_font_color_reader_only", false)    -- Whether the font color should be changed in the reader only (default: false)
@@ -27,60 +20,20 @@ local MarkupColors = Setting("ui_font_color_markup", true)                 -- Wh
 local InvertMarkupColors = Setting("ui_font_color_inverted_markup", false) -- Whether the markup colors should be inverted in night mode (default: false)
 
 -- Cache
-local fg_cached = {
-    alt_night_color = AltNightFontColor.get(),
-    invert_in_night_mode = InvertFontColor.get(),
-    set_textbox_color = TextBoxFontColor.get(),
-    set_dictionary_color = DictionaryFontColor.get(),
-    reader_only = ReaderOnlyFontColor.get(),
-    hex = HexFontColor.get(),
-    night_hex = NightHexFontColor.get(),
-    last_hex = nil,
-    fgcolor = nil,
-}
-
--- Calculate the current hex value based on night mode and current settings
-local function calculateHex()
-    local hex = (Screen.night_mode and fg_cached.alt_night_color) and fg_cached.night_hex or fg_cached.hex
-    if Screen.night_mode then
-        if fg_cached.alt_night_color or not fg_cached.invert_in_night_mode then
-            hex = common.invertColor(hex)
-        end
-    end
-    return hex
-end
-
--- Recompute and cache the final fgcolor based on current settings
--- Applies night mode inversion if enabled, and updates fg_cached.fgcolor only if it has changed
-local function recomputeFGColor()
-    local hex = calculateHex()
-    if hex ~= fg_cached.last_hex then
-        fg_cached.fgcolor = Blitbuffer.colorFromString(hex)
-        fg_cached.last_hex = hex
-    end
-end
-
--- Compute and cache the initial fgcolor based on current settings
-recomputeFGColor()
+local fg_cached = ColorSetting:new({
+    prefix = "ui_font",
+    default_hex = "#000000",
+    default_night_hex = "#FFFFFF",
+    color_field = "fgcolor",
+    extra_cache = {
+        set_textbox_color = TextBoxFontColor.get(),
+        set_dictionary_color = DictionaryFontColor.get(),
+        reader_only = ReaderOnlyFontColor.get(),
+    },
+})
 
 local function getFontColor()
-    if Screen.night_mode and fg_cached.alt_night_color then
-        return NightHexFontColor.get()
-    else
-        return HexFontColor.get()
-    end
-end
-
-local function setFontColor(hex)
-    if Screen.night_mode and fg_cached.alt_night_color then
-        NightHexFontColor.set(hex)
-        fg_cached.night_hex = hex
-    else
-        HexFontColor.set(hex)
-        fg_cached.hex = hex
-    end
-
-    recomputeFGColor()
+    return fg_cached:get_hex()
 end
 
 local function refresh()
@@ -94,34 +47,6 @@ end
 local _ = require("gettext")
 local T = require("ffi/util").template
 
-local function pick_color_callback()
-    return function(touchmenu_instance)
-        local h, s, v = common.hexToHSV(getFontColor())
-        local wheel
-        local should_invert_wheel = AltNightFontColor.get() or not InvertFontColor.get()
-        wheel = ColorWheelWidget:new({
-            title_text = "Pick font color",
-            hue = h,
-            saturation = s,
-            value = v,
-            invert_in_night_mode = should_invert_wheel,
-            callback = function(hex)
-                setFontColor(hex)
-                refresh()
-
-                if touchmenu_instance then
-                    touchmenu_instance:updateItems()
-                end
-                UIManager:setDirty(nil, "ui")
-            end,
-            cancel_callback = function()
-                UIManager:setDirty(nil, "ui")
-            end,
-        })
-        UIManager:show(wheel)
-    end
-end
-
 local function font_color_menu()
     return {
         text_func = function()
@@ -133,34 +58,24 @@ local function font_color_menu()
                     return T(_("Foreground color: %1"), getFontColor())
                 end,
                 keep_menu_open = true,
-                callback = pick_color_callback(),
+                callback = fg_cached:make_picker_callback({
+                    title = _("Pick font color"),
+                    on_change = refresh,
+                }),
             },
             {
                 text = _("Alternative night mode color"),
-                checked_func = AltNightFontColor.get,
+                checked_func = fg_cached.alt_night_setting.get,
                 callback = function()
-                    AltNightFontColor.toggle()
-                    fg_cached.alt_night_color = AltNightFontColor.get()
-
-                    if Screen.night_mode then
-                        recomputeFGColor()
-
-                        refresh()
-                    end
+                    fg_cached:toggle_alt_night(refresh)
                 end,
             },
             {
                 text = _("Invert color in night mode"),
-                enabled_func = function() return not AltNightFontColor.get() end,
-                checked_func = InvertFontColor.get,
+                enabled_func = function() return not fg_cached.alt_night_setting.get() end,
+                checked_func = fg_cached.invert_setting.get,
                 callback = function()
-                    InvertFontColor.toggle()
-                    fg_cached.invert_in_night_mode = InvertFontColor.get()
-                    recomputeFGColor()
-
-                    if Screen.night_mode then
-                        refresh()
-                    end
+                    fg_cached:toggle_invert_in_night(refresh)
                 end,
                 separator = true,
             },
@@ -217,24 +132,7 @@ local function font_color_menu()
     }
 end
 
--- Recompute colors upon event call
-local original_FileManager_onRecomputeAllColors = FileManager.onRecomputeAllColors
-function FileManager:onRecomputeAllColors()
-    if original_FileManager_onRecomputeAllColors then
-        original_FileManager_onRecomputeAllColors(self)
-    end
-
-    recomputeFGColor()
-end
-
-local original_ReaderUI_onRecomputeAllColors = ReaderUI.onRecomputeAllColors
-function ReaderUI:onRecomputeAllColors()
-    if original_ReaderUI_onRecomputeAllColors then
-        original_ReaderUI_onRecomputeAllColors(self)
-    end
-
-    recomputeFGColor()
-end
+fg_cached:install_hooks()
 
 local band = bit.band
 local bor = bit.bor
@@ -595,7 +493,7 @@ function DictQuickLookup:getHtmlDictionaryCss()
     if fg_cached.set_dictionary_color and not (fg_cached.reader_only and not common.has_document_open()) then
         local custom_css = [[
             body {
-                color: ]] .. calculateHex() .. [[;
+                color: ]] .. fg_cached:calculate_hex() .. [[;
             }
         ]]
 
@@ -624,29 +522,6 @@ function ToggleSwitch:update()
     end
 end
 
--- Event handlers for when a theme is applied
-local original_FileManager_onApplyTheme = FileManager.onApplyTheme
-function FileManager:onApplyTheme()
-    if original_FileManager_onApplyTheme then
-        original_FileManager_onApplyTheme(self)
-    end
-
-    fg_cached.hex = HexFontColor.get()
-    fg_cached.night_hex = NightHexFontColor.get()
-    fg_cached.alt_night_color = AltNightFontColor.get()
-end
-
-local original_ReaderUI_onApplyTheme = ReaderUI.onApplyTheme
-function ReaderUI:onApplyTheme()
-    if original_ReaderUI_onApplyTheme then
-        original_ReaderUI_onApplyTheme(self)
-    end
-
-    fg_cached.hex = HexFontColor.get()
-    fg_cached.night_hex = NightHexFontColor.get()
-    fg_cached.alt_night_color = AltNightFontColor.get()
-end
-
 local function needsFileManagerRefresh(night_mode)
     if night_mode then
         return fg_cached.set_textbox_color and
@@ -659,7 +534,7 @@ end
 return {
     menu = font_color_menu,
     fgcolor = function() return fg_cached.fgcolor end,
-    fg_hex = function() return calculateHex() end,
+    fg_hex = function() return fg_cached:calculate_hex() end,
     needsFileManagerRefresh =
         needsFileManagerRefresh
 }

@@ -1,5 +1,5 @@
 local Blitbuffer = require("ffi/blitbuffer")
-local ColorWheelWidget = require("widgets/colorwheelwidget")
+local ColorSetting = require("lib/color_setting")
 local Device = require("device")
 local Dispatcher = require("dispatcher")
 local Document = require("document/document")
@@ -10,16 +10,11 @@ local ReaderStyleTweak = require("apps/reader/modules/readerstyletweak")
 local ReaderUI = require("apps/reader/readerui")
 local Screen = Device.screen
 local Setting = require("lib/setting")
-local UIManager = require("ui/uimanager")
 local common = require("lib/common")
 local nf_icons = require("lib/nf_icons")
 local util = require("util")
 
 -- Settings
-local HexBackgroundColor = Setting("book_background_color_hex", "#FFFFFF")
-local InvertBackgroundColor = Setting("book_background_color_inverted", true)
-local AltNightBackgroundColor = Setting("book_background_color_alt_night", false)
-local NightHexBackgroundColor = Setting("book_background_color_night_hex", "#000000")
 local FixedBackgroundColor = Setting("book_background_color_fixed", true)
 
 --------------------------------------------
@@ -64,97 +59,25 @@ local function get_book_fixed_linkcolor()
 end
 
 -- Cache
-local bg_cached = {
-    alt_night_color = AltNightBackgroundColor.get(),
-    invert_in_night_mode = InvertBackgroundColor.get(),
-    set_fixed_color = FixedBackgroundColor.get(),
-    hex = HexBackgroundColor.get(),
-    night_hex = NightHexBackgroundColor.get(),
-    last_hex = nil,
-    bgcolor = nil,
-}
-
--- Calculate the current hex value based on night mode and current settings
-local function calculateHex(is_doc_css, doc)
-    local hex = (Screen.night_mode and bg_cached.alt_night_color) and bg_cached.night_hex or bg_cached.hex
-    if Screen.night_mode then
-        if bg_cached.alt_night_color or not bg_cached.invert_in_night_mode then
-            hex = common.invertColor(hex)
-        end
-        -- Invert hex again if the reflowable document is inverting it
-        if is_doc_css and common.isColorInversionActive(doc) and not common.isGrayscale(hex) then
-            hex = common.invertColor(hex)
-        end
-    end
-    return hex
-end
-
--- Recompute and cache the final bgcolor based on current settings
--- Applies night mode inversion if enabled, and updates bg_cached.bgcolor only if it has changed
-local function recomputeBGColor()
-    local hex = calculateHex()
-    if hex ~= bg_cached.last_hex then
-        bg_cached.bgcolor = Blitbuffer.colorFromString(hex)
-        bg_cached.last_hex = hex
-    end
-end
-
--- Compute and cache the initial bgcolor based on current settings
-recomputeBGColor()
+local bg_cached = ColorSetting:new({
+    prefix = "book_background",
+    default_hex = "#FFFFFF",
+    default_night_hex = "#000000",
+    color_field = "bgcolor",
+    doc_css_inversion = true,
+    uppercase = true,
+    extra_cache = {
+        set_fixed_color = FixedBackgroundColor.get(),
+    },
+})
 
 local function getBackgroundColor()
-    if Screen.night_mode and bg_cached.alt_night_color then
-        return NightHexBackgroundColor.get()
-    else
-        return HexBackgroundColor.get()
-    end
-end
-
-local function setBackgroundColor(hex)
-    hex = string.upper(hex)
-
-    if Screen.night_mode and bg_cached.alt_night_color then
-        NightHexBackgroundColor.set(hex)
-        bg_cached.night_hex = hex
-    else
-        HexBackgroundColor.set(hex)
-        bg_cached.hex = hex
-    end
-
-    recomputeBGColor()
+    return bg_cached:get_hex()
 end
 
 -- Menus
 local _ = require("gettext")
 local T = require("ffi/util").template
-
-local function pick_color_callback()
-    return function(touchmenu_instance)
-        local h, s, v = common.hexToHSV(getBackgroundColor())
-        local wheel
-        local should_invert_wheel = AltNightBackgroundColor.get() or not InvertBackgroundColor.get()
-        wheel = ColorWheelWidget:new({
-            title_text = "Pick background color",
-            hue = h,
-            saturation = s,
-            value = v,
-            invert_in_night_mode = should_invert_wheel,
-            callback = function(hex)
-                setBackgroundColor(hex)
-                common.refreshPage()
-
-                if touchmenu_instance then
-                    touchmenu_instance:updateItems()
-                end
-                UIManager:setDirty(nil, "ui")
-            end,
-            cancel_callback = function()
-                UIManager:setDirty(nil, "ui")
-            end,
-        })
-        UIManager:show(wheel)
-    end
-end
 
 local function background_color_menu()
     return {
@@ -167,33 +90,24 @@ local function background_color_menu()
                     return T(_("Background color: %1"), getBackgroundColor())
                 end,
                 keep_menu_open = true,
-                callback = pick_color_callback(),
+                callback = bg_cached:make_picker_callback({
+                    title = _("Pick background color"),
+                    on_change = common.refreshPage,
+                }),
             },
             {
                 text = _("Alternative night mode color"),
-                checked_func = AltNightBackgroundColor.get,
+                checked_func = bg_cached.alt_night_setting.get,
                 callback = function()
-                    AltNightBackgroundColor.toggle()
-                    bg_cached.alt_night_color = AltNightBackgroundColor.get()
-
-                    if Screen.night_mode then
-                        recomputeBGColor()
-                        common.refreshPage()
-                    end
+                    bg_cached:toggle_alt_night(common.refreshPage)
                 end,
             },
             {
                 text = _("Invert color in night mode"),
-                enabled_func = function() return not AltNightBackgroundColor.get() end,
-                checked_func = InvertBackgroundColor.get,
+                enabled_func = function() return not bg_cached.alt_night_setting.get() end,
+                checked_func = bg_cached.invert_setting.get,
                 callback = function()
-                    InvertBackgroundColor.toggle()
-                    bg_cached.invert_in_night_mode = InvertBackgroundColor.get()
-                    recomputeBGColor()
-
-                    if Screen.night_mode then
-                        common.refreshPage()
-                    end
+                    bg_cached:toggle_invert_in_night(common.refreshPage)
                 end,
                 separator = true,
             },
@@ -214,7 +128,7 @@ end
 local original_ReaderStyleTweak_getCssText = ReaderStyleTweak.getCssText
 function ReaderStyleTweak:getCssText()
     local original_css = original_ReaderStyleTweak_getCssText(self) or ""
-    local css_hex = calculateHex(true, self.ui.document)
+    local css_hex = bg_cached:calculate_hex(true, self.ui.document)
 
     -- Apply to alt status bar
     if self.ui.document.setBackgroundColor then
@@ -245,7 +159,7 @@ function FootnoteWidget:init()
 
     local bg_css = [[
         body {
-            background-color: ]] .. calculateHex() .. [[ !important;
+            background-color: ]] .. bg_cached:calculate_hex() .. [[ !important;
         }
     ]]
     htmlwidget.css = util.trim(bg_css .. original_css)
@@ -501,49 +415,7 @@ function KoptInterface:drawContextPage(doc, target, x, y, rect, pageno, zoom, ro
     end
 end
 
--- Recompute colors upon event call
-local original_FileManager_onRecomputeAllColors = FileManager.onRecomputeAllColors
-function FileManager:onRecomputeAllColors()
-    if original_FileManager_onRecomputeAllColors then
-        original_FileManager_onRecomputeAllColors(self)
-    end
-
-    recomputeBGColor()
-end
-
-local original_ReaderUI_onRecomputeAllColors = ReaderUI.onRecomputeAllColors
-function ReaderUI:onRecomputeAllColors()
-    if original_ReaderUI_onRecomputeAllColors then
-        original_ReaderUI_onRecomputeAllColors(self)
-    end
-
-    recomputeBGColor()
-end
-
--- Event handlers for when a theme is applied
-local original_FileManager_onApplyTheme = FileManager.onApplyTheme
-function FileManager:onApplyTheme()
-    if original_FileManager_onApplyTheme then
-        original_FileManager_onApplyTheme(self)
-    end
-
-    bg_cached.hex = HexBackgroundColor.get()
-    bg_cached.night_hex = NightHexBackgroundColor.get()
-    bg_cached.alt_night_color = AltNightBackgroundColor.get()
-    recomputeBGColor()
-end
-
-local original_ReaderUI_onApplyTheme = ReaderUI.onApplyTheme
-function ReaderUI:onApplyTheme()
-    if original_ReaderUI_onApplyTheme then
-        original_ReaderUI_onApplyTheme(self)
-    end
-
-    bg_cached.hex = HexBackgroundColor.get()
-    bg_cached.night_hex = NightHexBackgroundColor.get()
-    bg_cached.alt_night_color = AltNightBackgroundColor.get()
-    recomputeBGColor()
-end
+bg_cached:install_hooks()
 
 -- Register toggling/setting application of background color to fixed document pages as dispatcher actions
 local function ToggleBookBackgroundColorFixed()
