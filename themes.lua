@@ -430,6 +430,10 @@ end
 -- Popup to ask whether the theme should be (re)applied now
 -- Used after creation of a new theme or selection of the current theme
 local function ask_to_apply(theme, reapply, book, night)
+    if night == nil then
+        night = theme.night
+    end
+
     UIManager:show(ConfirmBox:new({
         text = T(_("%1 this theme now?"), reapply and "Reapply" or "Apply"),
         ok_text = _("Yes"),

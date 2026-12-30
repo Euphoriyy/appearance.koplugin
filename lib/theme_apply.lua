@@ -13,18 +13,10 @@ end
 
 local function apply_icon_inversion(theme, night)
     local setting = ThemeSchema.ui_icon_inversion[night and ThemeSchema.MODES.NIGHT or ThemeSchema.MODES.DAY]
-    if night then
-        if theme.night then
-            setting.set(setting.default)
-        else
-            setting.set(false)
-        end
+    if not theme.night == not night then
+        setting.set(setting.default)
     else
-        if theme.night then
-            setting.set(true)
-        else
-            setting.set(setting.default)
-        end
+        setting.set(not setting.default)
     end
 end
 
@@ -49,10 +41,8 @@ function ThemeApply.apply(theme, scope, night, opts)
         end
     end
 
-    for _, target_scope in ipairs(scopes) do
-        if target_scope == ThemeSchema.SCOPES.UI then
-            apply_icon_inversion(theme, night)
-        end
+    if scope ~= ThemeSchema.SCOPES.BOOK then
+        apply_icon_inversion(theme, night)
     end
 
     if not (opts and opts.broadcast == false) then

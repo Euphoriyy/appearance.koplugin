@@ -27,10 +27,10 @@ local function day_night_definition(scope, field, defaults)
     }
 end
 
--- Map each palette field in a theme to its persisted color settings.
--- Night targets enable the alternative-night setting and write the night hex.
 local ui_background = day_night_definition("ui", "background", { day = "#FFFFFF", night = "#000000" })
 
+-- Map each palette field in a theme to its persisted color settings.
+-- Night targets enable the alternative-night setting and write the night hex.
 ThemeSchema.fields = {
     {
         key = "bg",
