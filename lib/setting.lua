@@ -1,7 +1,7 @@
 local Settings = require("lib/settings")
 local logger = require("logger")
 
-function Setting(name, default, external)
+local function Setting(name, default, external)
     local self = {}
 
     -- Migration
