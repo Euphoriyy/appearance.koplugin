@@ -10,110 +10,27 @@ local InputDialog = require("ui/widget/inputdialog")
 local MultiConfirmBox = require("ui/widget/multiconfirmbox")
 local ReaderUI = require("apps/reader/readerui")
 local Screen = require("device").screen
-local Setting = require("lib/setting")
 local Settings = require("lib/settings")
+local ThemeApply = require("lib/theme_apply")
+local ThemeSchema = require("lib/theme_schema")
 local TripleConfirmBox = require("widgets/tripleconfirmbox")
 local UIManager = require("ui/uimanager")
 local common = require("lib/common")
 local nf_icons = require("lib/nf_icons")
 local theme_list = require("lib/theme_list")
 
--- Significant variables for the UI background and font color
-local UIHexBackgroundColor = Setting("ui_background_color_hex", "#FFFFFF")
-local UIInvertBackgroundColor = Setting("ui_background_color_inverted", true)
-local UIAltNightBackgroundColor = Setting("ui_background_color_alt_night", false)
-local UINightHexBackgroundColor = Setting("ui_background_color_night_hex", "#000000")
-local UIInvertIconsDay = Setting("ui_background_color_invert_icons_day", false)
-local UIInvertIconsNight = Setting("ui_background_color_invert_icons_night", true)
-local UIHexFontColor = Setting("ui_font_color_hex", "#000000")
-local UIAltNightFontColor = Setting("ui_font_color_alt_night", false)
-local UINightHexFontColor = Setting("ui_font_color_night_hex", "#FFFFFF")
-local HexAccentColor = Setting("ui_accent_color_hex", nil)
-local AltNightAccentColor = Setting("ui_accent_color_alt_night", false)
-local NightHexAccentColor = Setting("ui_accent_color_night_hex", nil)
-
--- Significant variables for the Book background, font, and link color
-local BookHexBackgroundColor = Setting("book_background_color_hex", "#FFFFFF")
-local BookAltNightBackgroundColor = Setting("book_background_color_alt_night", false)
-local BookNightHexBackgroundColor = Setting("book_background_color_night_hex", "#000000")
-local BookHexFontColor = Setting("book_font_color_hex", "#000000")
-local BookAltNightFontColor = Setting("book_font_color_alt_night", false)
-local BookNightHexFontColor = Setting("book_font_color_night_hex", "#FFFFFF")
-local BookHexLinkColor = Setting("book_link_color_hex", nil)
-local BookAltNightLinkColor = Setting("book_link_color_alt_night", false)
-local BookNightHexLinkColor = Setting("book_link_color_night_hex", nil)
-
--- Theme variables
-local DayThemes = Setting("ui_themes_day", theme_list.DEFAULT_DAY_THEMES)
-local NightThemes = Setting("ui_themes_night", theme_list.DEFAULT_NIGHT_THEMES)
-local CurrentUIDayTheme = Setting("ui_themes_current_day", theme_list.DEFAULT_DAY_THEME)
-local CurrentUINightTheme = Setting("ui_themes_current_night", theme_list.DEFAULT_NIGHT_THEME)
-local CurrentBookDayTheme = Setting("book_themes_current_day", theme_list.DEFAULT_DAY_THEME)
-local CurrentBookNightTheme = Setting("book_themes_current_night", theme_list.DEFAULT_NIGHT_THEME)
+local DayThemes = ThemeSchema.theme_lists.day
+local NightThemes = ThemeSchema.theme_lists.night
+local CurrentUIDayTheme = ThemeSchema.current_theme.ui.day
+local CurrentUINightTheme = ThemeSchema.current_theme.ui.night
+local CurrentBookDayTheme = ThemeSchema.current_theme.book.day
+local CurrentBookNightTheme = ThemeSchema.current_theme.book.night
 
 -- Cache of current theme lists
 local cached = {
     dayThemes = DayThemes.get(),
     nightThemes = NightThemes.get(),
 }
-
--- Set background color variables
-local function setBackgroundColor(hex, book, night)
-    if not book then
-        if not night then
-            UIHexBackgroundColor.set(hex)
-        else
-            UIAltNightBackgroundColor.set(true)
-            UINightHexBackgroundColor.set(hex)
-        end
-    else
-        if not night then
-            BookHexBackgroundColor.set(hex)
-        else
-            BookAltNightBackgroundColor.set(true)
-            BookNightHexBackgroundColor.set(hex)
-        end
-    end
-end
-
--- Set font color variables
-local function setForegroundColor(hex, book, night)
-    if not book then
-        if not night then
-            UIHexFontColor.set(hex)
-        else
-            UIAltNightFontColor.set(true)
-            UINightHexFontColor.set(hex)
-        end
-    else
-        if not night then
-            BookHexFontColor.set(hex)
-        else
-            BookAltNightFontColor.set(true)
-            BookNightHexFontColor.set(hex)
-        end
-    end
-end
-
-local function setAccentColor(hex, book, night)
-    if book then return end
-    if not night then
-        HexAccentColor.set(hex)
-    else
-        AltNightAccentColor.set(true)
-        NightHexAccentColor.set(hex)
-    end
-end
-
-local function setLinkColor(hex, book, night)
-    if not book then return end
-    if not night then
-        BookHexLinkColor.set(hex)
-    else
-        BookAltNightLinkColor.set(true)
-        BookNightHexLinkColor.set(hex)
-    end
-end
 
 -- Menus
 local _ = require("gettext")
@@ -136,7 +53,8 @@ local function pick_color_menu(touchmenu_instance, type, original_hex, callback,
 
     local h, s, v = common.hexToHSV(original_hex)
     local wheel
-    local should_invert_wheel = UIAltNightBackgroundColor.get() or not UIInvertBackgroundColor.get()
+    local should_invert_wheel = ThemeSchema.ui_background.alt_night.get()
+        or not ThemeSchema.ui_background.inverted.get()
     wheel = ColorWheelWidget:new({
         title_text = T(_("Pick %1 color"), type),
         cancel_text = skippable and "Skip" or "Cancel",
@@ -233,15 +151,29 @@ local function remove_theme(theme)
     Settings:flushSettings()
 end
 
-local function setTheme(theme, book, night)
-    setBackgroundColor(theme.bg, book, night)
-    setForegroundColor(theme.fg, book, night)
-    setAccentColor(theme.accent, book, night)
-    setLinkColor(theme.link, book, night)
+local function apply_theme_slots(slots)
+    for _, slot in ipairs(slots) do
+        ThemeApply.apply(slot.theme, slot.scope, slot.night, { broadcast = false })
+    end
+    UIManager:broadcastEvent(Event:new("ApplyTheme"))
 end
 
 -- Declare edit_menu stub
 local edit_menu
+
+local function show_mode_choice(theme, scope)
+    UIManager:show(MultiConfirmBox:new({
+        text = _("Apply the theme to:"),
+        choice1_text = _("§orange ☀️ Day mode§r "),
+        choice1_callback = function()
+            ThemeApply.apply(theme, scope, false)
+        end,
+        choice2_text = _("§blue ⏾ Night mode§r "),
+        choice2_callback = function()
+            ThemeApply.apply(theme, scope, true)
+        end,
+    }))
+end
 
 -- Fetch theme preview buttons for the theme list dialog
 local function getThemeButtons(touchmenu_instance, dialog_ref)
@@ -265,94 +197,15 @@ local function getThemeButtons(touchmenu_instance, dialog_ref)
                     text = _("Apply the theme to:"),
                     choice1_text = _("UI"),
                     choice1_callback = function()
-                        UIManager:show(MultiConfirmBox:new({
-                            text = _("Apply the theme to:"),
-                            choice1_text = _("§orange ☀️ Day mode§r "),
-                            choice1_callback = function()
-                                CurrentUIDayTheme.set(theme)
-
-                                setTheme(theme, false, false)
-
-                                if theme.night then
-                                    UIInvertIconsDay.set(true)
-                                else
-                                    UIInvertIconsDay.set(UIInvertIconsDay.default)
-                                end
-
-                                UIManager:broadcastEvent(Event:new("ApplyTheme"))
-                            end,
-                            choice2_text = _("§blue ⏾ Night mode§r "),
-                            choice2_callback = function()
-                                CurrentUINightTheme.set(theme)
-
-                                setTheme(theme, false, true)
-
-                                if not theme.night then
-                                    UIInvertIconsNight.set(false)
-                                else
-                                    UIInvertIconsNight.set(UIInvertIconsNight.default)
-                                end
-
-                                UIManager:broadcastEvent(Event:new("ApplyTheme"))
-                            end,
-                        }))
+                        show_mode_choice(theme, ThemeSchema.SCOPES.UI)
                     end,
                     choice2_text = _("Book"),
                     choice2_callback = function()
-                        UIManager:show(MultiConfirmBox:new({
-                            text = _("Apply the theme to:"),
-                            choice1_text = _("§orange ☀️ Day mode§r "),
-                            choice1_callback = function()
-                                CurrentBookDayTheme.set(theme)
-
-                                setTheme(theme, true, false)
-                                UIManager:broadcastEvent(Event:new("ApplyTheme"))
-                            end,
-                            choice2_text = _("§blue ⏾ Night mode§r "),
-                            choice2_callback = function()
-                                CurrentBookNightTheme.set(theme)
-
-                                setTheme(theme, true, true)
-                                UIManager:broadcastEvent(Event:new("ApplyTheme"))
-                            end,
-                        }))
+                        show_mode_choice(theme, ThemeSchema.SCOPES.BOOK)
                     end,
                     choice3_text = _("Both"),
                     choice3_callback = function()
-                        UIManager:show(MultiConfirmBox:new({
-                            text = _("Apply the theme to:"),
-                            choice1_text = _("§orange ☀️ Day mode§r "),
-                            choice1_callback = function()
-                                CurrentUIDayTheme.set(theme)
-                                CurrentBookDayTheme.set(theme)
-
-                                setTheme(theme, false, false)
-
-                                if theme.night then
-                                    UIInvertIconsDay.set(true)
-                                else
-                                    UIInvertIconsDay.set(UIInvertIconsDay.default)
-                                end
-
-                                setTheme(theme, true, false)
-                                UIManager:broadcastEvent(Event:new("ApplyTheme"))
-                            end,
-                            choice2_text = _("§blue ⏾ Night mode§r "),
-                            choice2_callback = function()
-                                CurrentUINightTheme.set(theme)
-                                CurrentBookNightTheme.set(theme)
-                                setTheme(theme, false, true)
-
-                                if not theme.night then
-                                    UIInvertIconsNight.set(false)
-                                else
-                                    UIInvertIconsNight.set(UIInvertIconsNight.default)
-                                end
-
-                                setTheme(theme, true, true)
-                                UIManager:broadcastEvent(Event:new("ApplyTheme"))
-                            end,
-                        }))
+                        show_mode_choice(theme, ThemeSchema.SCOPES.BOTH)
                     end,
                 }))
 
@@ -576,38 +429,9 @@ end
 
 -- Popup to ask whether the theme should be (re)applied now
 -- Used after creation of a new theme or selection of the current theme
-local function ask_to_apply(theme, reapply, book)
-    local function apply_theme(both_ui_and_book)
-        if both_ui_and_book then
-            if not theme.night then
-                CurrentUIDayTheme.set(theme)
-                CurrentBookDayTheme.set(theme)
-            else
-                CurrentUINightTheme.set(theme)
-                CurrentBookNightTheme.set(theme)
-            end
-
-            setTheme(theme, false, theme.night)
-            setTheme(theme, true, theme.night)
-            UIManager:broadcastEvent(Event:new("ApplyTheme"))
-        else
-            if not theme.night then
-                if not book then
-                    CurrentUIDayTheme.set(theme)
-                else
-                    CurrentBookDayTheme.set(theme)
-                end
-            else
-                if not book then
-                    CurrentUINightTheme.set(theme)
-                else
-                    CurrentBookNightTheme.set(theme)
-                end
-            end
-
-            setTheme(theme, book, theme.night)
-            UIManager:broadcastEvent(Event:new("ApplyTheme"))
-        end
+local function ask_to_apply(theme, reapply, book, night)
+    if night == nil then
+        night = theme.night
     end
 
     UIManager:show(ConfirmBox:new({
@@ -619,21 +443,20 @@ local function ask_to_apply(theme, reapply, book)
                     text = _("Apply the theme to:"),
                     choice1_text = _("UI"),
                     choice1_callback = function()
-                        book = false
-                        apply_theme(false)
+                        ThemeApply.apply(theme, ThemeSchema.SCOPES.UI, night)
                     end,
                     choice2_text = _("Book"),
                     choice2_callback = function()
-                        book = true
-                        apply_theme(false)
+                        ThemeApply.apply(theme, ThemeSchema.SCOPES.BOOK, night)
                     end,
                     choice3_text = _("Both"),
                     choice3_callback = function()
-                        apply_theme(true)
+                        ThemeApply.apply(theme, ThemeSchema.SCOPES.BOTH, night)
                     end,
                 }))
             else
-                apply_theme(false)
+                local scope = book and ThemeSchema.SCOPES.BOOK or ThemeSchema.SCOPES.UI
+                ThemeApply.apply(theme, scope, night)
             end
         end,
     }))
@@ -646,12 +469,12 @@ local function select_mode(name, bg_hex, fg_hex, accent_hex, link_hex)
         choice1_text = _("§orange ☀️ Day mode§r "),
         choice1_callback = function()
             local theme = add_theme(name, bg_hex, fg_hex, accent_hex, link_hex, false)
-            ask_to_apply(theme)
+            ask_to_apply(theme, false, nil, false)
         end,
         choice2_text = _("§blue ⏾ Night mode§r "),
         choice2_callback = function()
             local theme = add_theme(name, bg_hex, fg_hex, accent_hex, link_hex, true)
-            ask_to_apply(theme)
+            ask_to_apply(theme, false, nil, true)
         end,
     }))
 end
@@ -674,7 +497,7 @@ local function themes_menu()
                         return T(_("§orange ☀️§r %1"), CurrentUIDayTheme.get().label)
                     end,
                     callback = function()
-                        ask_to_apply(CurrentUIDayTheme.get(), true, false)
+                        ask_to_apply(CurrentUIDayTheme.get(), true, false, false)
                     end,
                 },
                 {
@@ -682,7 +505,7 @@ local function themes_menu()
                         return T(_("§blue ⏾§r %1"), CurrentUINightTheme.get().label)
                     end,
                     callback = function()
-                        ask_to_apply(CurrentUINightTheme.get(), true, false)
+                        ask_to_apply(CurrentUINightTheme.get(), true, false, true)
                     end,
                     separator = true,
                 },
@@ -698,7 +521,7 @@ local function themes_menu()
                         return T(_("§orange ☀️§r %1"), CurrentBookDayTheme.get().label)
                     end,
                     callback = function()
-                        ask_to_apply(CurrentBookDayTheme.get(), true, true)
+                        ask_to_apply(CurrentBookDayTheme.get(), true, true, false)
                     end,
                 },
                 {
@@ -706,7 +529,7 @@ local function themes_menu()
                         return T(_("§blue ⏾§r %1"), CurrentBookNightTheme.get().label)
                     end,
                     callback = function()
-                        ask_to_apply(CurrentBookNightTheme.get(), true, true)
+                        ask_to_apply(CurrentBookNightTheme.get(), true, true, true)
                     end,
                     separator = true,
                 },
@@ -788,49 +611,24 @@ local function themes_menu()
                             text = nf_icons.label(nf_icons.THEME_LIGHT_DARK, _("Reset to current themes")),
                             keep_menu_open = true,
                             callback = function()
-                                local current_ui_day_theme = CurrentUIDayTheme.get()
-                                local current_ui_night_theme = CurrentUINightTheme.get()
-                                local current_book_day_theme = CurrentBookDayTheme.get()
-                                local current_book_night_theme = CurrentBookNightTheme.get()
-
-                                setTheme(current_ui_day_theme, false, false)
-                                setTheme(current_ui_night_theme, false, true)
-                                setTheme(current_book_day_theme, true, false)
-                                setTheme(current_book_night_theme, true, true)
-
-                                if current_ui_day_theme.night then
-                                    UIInvertIconsDay.set(true)
-                                else
-                                    UIInvertIconsDay.set(UIInvertIconsDay.default)
-                                end
-
-                                if not current_ui_night_theme.night then
-                                    UIInvertIconsNight.set(false)
-                                else
-                                    UIInvertIconsNight.set(UIInvertIconsNight.default)
-                                end
-
-                                UIManager:broadcastEvent(Event:new("ApplyTheme"))
+                                apply_theme_slots({
+                                    { theme = CurrentUIDayTheme.get(), scope = ThemeSchema.SCOPES.UI, night = false },
+                                    { theme = CurrentUINightTheme.get(), scope = ThemeSchema.SCOPES.UI, night = true },
+                                    { theme = CurrentBookDayTheme.get(), scope = ThemeSchema.SCOPES.BOOK, night = false },
+                                    { theme = CurrentBookNightTheme.get(), scope = ThemeSchema.SCOPES.BOOK, night = true },
+                                })
                             end,
                         },
                         {
                             text = nf_icons.label(nf_icons.REWIND, _("Reset to default themes")),
                             keep_menu_open = true,
                             callback = function()
-                                CurrentUIDayTheme.set(theme_list.DEFAULT_DAY_THEME)
-                                CurrentUINightTheme.set(theme_list.DEFAULT_NIGHT_THEME)
-                                CurrentBookDayTheme.set(theme_list.DEFAULT_DAY_THEME)
-                                CurrentBookNightTheme.set(theme_list.DEFAULT_NIGHT_THEME)
-
-                                setTheme(theme_list.DEFAULT_DAY_THEME, false, false)
-                                setTheme(theme_list.DEFAULT_NIGHT_THEME, false, true)
-                                setTheme(theme_list.DEFAULT_DAY_THEME, true, false)
-                                setTheme(theme_list.DEFAULT_NIGHT_THEME, true, true)
-
-                                UIInvertIconsDay.set(UIInvertIconsDay.default)
-                                UIInvertIconsNight.set(UIInvertIconsNight.default)
-
-                                UIManager:broadcastEvent(Event:new("ApplyTheme"))
+                                apply_theme_slots({
+                                    { theme = theme_list.DEFAULT_DAY_THEME, scope = ThemeSchema.SCOPES.UI, night = false },
+                                    { theme = theme_list.DEFAULT_NIGHT_THEME, scope = ThemeSchema.SCOPES.UI, night = true },
+                                    { theme = theme_list.DEFAULT_DAY_THEME, scope = ThemeSchema.SCOPES.BOOK, night = false },
+                                    { theme = theme_list.DEFAULT_NIGHT_THEME, scope = ThemeSchema.SCOPES.BOOK, night = true },
+                                })
                             end,
                         },
                         {
@@ -871,13 +669,6 @@ local ApplicationMode = {
     NIGHT_BOOK = 4,
 }
 
-local theme_setters = {
-    [ApplicationMode.DAY_UI] = CurrentUIDayTheme,
-    [ApplicationMode.DAY_BOOK] = CurrentBookDayTheme,
-    [ApplicationMode.NIGHT_UI] = CurrentUINightTheme,
-    [ApplicationMode.NIGHT_BOOK] = CurrentBookNightTheme,
-}
-
 local function SelectTheme(_, args)
     if not args or #args < 2 then return end
     local application_mode, action_num = args[1], args[2]
@@ -892,13 +683,8 @@ local function SelectTheme(_, args)
     local theme = themes[action_num]
     if not theme then return end
 
-    local setter = theme_setters[application_mode]
-    if setter then
-        setter.set(theme)
-    end
-
-    setTheme(theme, book, night)
-    UIManager:broadcastEvent(Event:new("ApplyTheme"))
+    local scope = book and ThemeSchema.SCOPES.BOOK or ThemeSchema.SCOPES.UI
+    ThemeApply.apply(theme, scope, night)
 end
 
 FileManager.onSelectTheme = SelectTheme
