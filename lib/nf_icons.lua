@@ -2,6 +2,8 @@
 -- Source for glyph codepoints:
 -- https://github.com/AndyHazz/bookshelf.koplugin/blob/master/lib/bookshelf_nerdfont_names.lua
 
+local Setting = require("lib/setting")
+
 -- Misc setting for showing icons
 local MenuIcons  = Setting("ui_misc_icons", true)
 
